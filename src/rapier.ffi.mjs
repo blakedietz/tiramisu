@@ -8,6 +8,7 @@
  */
 
 import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
 import { toList, Ok, Error, Result$Ok, Result$Error } from '../prelude.mjs';
 
 // Initialize Rapier (must be called before creating world)
@@ -1097,4 +1098,88 @@ export function quaternionToEuler(x, y, z, w) {
   const yaw = Math.atan2(siny_cosp, cosy_cosp);
 
   return { x: pitch, y: yaw, z: roll };
+}
+
+// ============================================================================
+// MESH GEOMETRY EXTRACTION
+// ============================================================================
+
+/**
+ * Extract trimesh data (vertices + indices) from an Object3D hierarchy.
+ * Traverses all descendant meshes, applies world transforms to vertices,
+ * and returns merged Float32Array of vertices and Uint32Array of indices.
+ * @param {THREE.Object3D} object
+ * @returns {[Float32Array, Uint32Array]}
+ */
+export function extractTrimeshData(object) {
+  const allVertices = [];
+  const allIndices = [];
+  let vertexOffset = 0;
+
+  object.updateWorldMatrix(true, true);
+
+  object.traverse((child) => {
+    if (child.isMesh && child.geometry) {
+      const geom = child.geometry;
+      const pos = geom.attributes.position;
+      if (!pos) return;
+
+      // Apply world matrix to each vertex
+      const worldMatrix = child.matrixWorld;
+      const vec = new THREE.Vector3();
+
+      for (let i = 0; i < pos.count; i++) {
+        vec.fromBufferAttribute(pos, i);
+        vec.applyMatrix4(worldMatrix);
+        allVertices.push(vec.x, vec.y, vec.z);
+      }
+
+      // Collect indices (or generate them for non-indexed geometry)
+      if (geom.index) {
+        const idx = geom.index;
+        for (let i = 0; i < idx.count; i++) {
+          allIndices.push(idx.getX(i) + vertexOffset);
+        }
+      } else {
+        for (let i = 0; i < pos.count; i++) {
+          allIndices.push(i + vertexOffset);
+        }
+      }
+
+      vertexOffset += pos.count;
+    }
+  });
+
+  return [new Float32Array(allVertices), new Uint32Array(allIndices)];
+}
+
+/**
+ * Extract convex hull points from an Object3D hierarchy.
+ * Traverses all descendant meshes, applies world transforms,
+ * and returns a merged Float32Array of all vertex positions.
+ * @param {THREE.Object3D} object
+ * @returns {Float32Array}
+ */
+export function extractConvexHullPoints(object) {
+  const allPoints = [];
+
+  object.updateWorldMatrix(true, true);
+
+  object.traverse((child) => {
+    if (child.isMesh && child.geometry) {
+      const pos = child.geometry.attributes.position;
+      if (!pos) return;
+
+      const worldMatrix = child.matrixWorld;
+      const vec = new THREE.Vector3();
+
+      for (let i = 0; i < pos.count; i++) {
+        vec.fromBufferAttribute(pos, i);
+        vec.applyMatrix4(worldMatrix);
+        allPoints.push(vec.x, vec.y, vec.z);
+      }
+    }
+  });
+
+  return new Float32Array(allPoints);
 }

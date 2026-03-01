@@ -111,6 +111,7 @@ import gleam/option
 import gleam/result
 import gleam/time/duration.{type Duration}
 import quaternion
+import savoiardi
 import tiramisu/transform.{type Transform}
 import vec/vec3.{type Vec3}
 
@@ -121,6 +122,10 @@ type RapierEventQueue
 type RapierRigidBody
 
 type RapierCharacterController
+
+pub type Float32Array
+
+pub type Uint32Array
 
 /// Opaque handle to the Rapier physics world
 /// This is part of your Model and gets updated each frame
@@ -176,6 +181,10 @@ pub type ColliderShape {
   Capsule(offset: transform.Transform, half_height: Float, radius: Float)
   /// Cylinder collider
   Cylinder(offset: transform.Transform, half_height: Float, radius: Float)
+  /// Triangle mesh collider (exact collision geometry)
+  Trimesh(offset: transform.Transform, vertices: Float32Array, indices: Uint32Array)
+  /// Convex hull collider (convex approximation of geometry)
+  ConvexHull(offset: transform.Transform, points: Float32Array)
 }
 
 /// Axis locks for restricting body movement/rotation
@@ -1535,6 +1544,30 @@ fn step_world_ffi(
 ) -> Nil
 
 // ============================================================================
+// MESH COLLIDER HELPERS
+// ============================================================================
+
+/// Extract trimesh collision data from a 3D object and create a Trimesh collider shape.
+/// Traverses the object hierarchy, applies world transforms, and merges all mesh geometry.
+pub fn trimesh_from_object(
+  object: savoiardi.Object3D,
+  offset: transform.Transform,
+) -> ColliderShape {
+  let #(vertices, indices) = extract_trimesh_data(object)
+  Trimesh(offset:, vertices:, indices:)
+}
+
+/// Extract convex hull collision data from a 3D object and create a ConvexHull collider shape.
+/// Traverses the object hierarchy, applies world transforms, and merges all vertex positions.
+pub fn convex_hull_from_object(
+  object: savoiardi.Object3D,
+  offset: transform.Transform,
+) -> ColliderShape {
+  let points = extract_convex_hull_points(object)
+  ConvexHull(offset:, points:)
+}
+
+// ============================================================================
 // BODY CREATION/REMOVAL (Called by renderer)
 // ============================================================================
 
@@ -1608,6 +1641,14 @@ pub fn create_body(
     )
     Cylinder(offset, half_height, radius) -> #(
       create_cylinder_collider_desc_ffi(half_height, radius),
+      offset,
+    )
+    Trimesh(offset, vertices, indices) -> #(
+      create_trimesh_collider_desc_ffi(vertices, indices),
+      offset,
+    )
+    ConvexHull(offset, points) -> #(
+      create_convex_hull_collider_desc_ffi(points),
       offset,
     )
   }
@@ -1885,6 +1926,23 @@ fn create_cylinder_collider_desc_ffi(
   half_height: Float,
   radius: Float,
 ) -> RapierColliderDesc
+
+@external(javascript, "../rapier.ffi.mjs", "createTrimeshColliderDesc")
+fn create_trimesh_collider_desc_ffi(
+  vertices: Float32Array,
+  indices: Uint32Array,
+) -> RapierColliderDesc
+
+@external(javascript, "../rapier.ffi.mjs", "createConvexHullColliderDesc")
+fn create_convex_hull_collider_desc_ffi(points: Float32Array) -> RapierColliderDesc
+
+@external(javascript, "../rapier.ffi.mjs", "extractTrimeshData")
+pub fn extract_trimesh_data(
+  object: savoiardi.Object3D,
+) -> #(Float32Array, Uint32Array)
+
+@external(javascript, "../rapier.ffi.mjs", "extractConvexHullPoints")
+pub fn extract_convex_hull_points(object: savoiardi.Object3D) -> Float32Array
 
 @external(javascript, "../rapier.ffi.mjs", "setColliderRestitution")
 fn set_collider_restitution_ffi(
